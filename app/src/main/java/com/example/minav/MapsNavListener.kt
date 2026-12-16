@@ -44,7 +44,6 @@ class MapsNavListener : NotificationListenerService() {
         fun sendAlert(context: Context, title: String, body: String) {
             ensureChannel(context)
             val nm = context.getSystemService(NotificationManager::class.java)
-            // Xóa thông báo trước đó và đổi ID để Android + Mi Fitness luôn báo mới
             nm.cancel(nextNotifId)
             nextNotifId = if (nextNotifId >= 1099) 1001 else nextNotifId + 1
 
@@ -63,9 +62,12 @@ class MapsNavListener : NotificationListenerService() {
     private val mapsPkg = "com.google.android.apps.maps"
     private val buckets = listOf(50, 200, 500) // mốc gửi thông báo (mét)
 
-    // Hỗ trợ km, m, mét và tránh khớp nhầm từ tiếng Việt/Anh như "min", "mùa"
     private val distRe = Regex("""(\d+(?:[.,]\d+)?)\s*(km|mét|m)(?!\p{L})""", RegexOption.IGNORE_CASE)
-    private val etaLineRe = Regex("""\b(phút|giờ|min|hr|hrs|eta)\b|·""", RegexOption.IGNORE_CASE)
+    private val etaLineRe = Regex(
+        """^\s*(arrive|đến)(?!\p{L})|\d+\s*(phút|giờ|min|mins|hr|hrs)(?!\p{L})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val edgeSepRe = Regex("""^[\s·•\-–—,:|]+|[\s·•\-–—,:|]+$""")
 
     private var lastKey = ""
     private var lastBucket = Int.MAX_VALUE
@@ -102,13 +104,21 @@ class MapsNavListener : NotificationListenerService() {
             return
         }
 
-        // Bỏ các dòng ETA tổng (vd: "12 phút (3,4 km) · 23:15") khi tìm khoảng cách rẽ
-        val primaryParts = parts.filterNot { etaLineRe.containsMatchIn(it) }
-        val candidates = if (primaryParts.isNotEmpty()) primaryParts else parts
-        val all = candidates.joinToString(" ")
+        val nonEtaParts = parts.filterNot { etaLineRe.containsMatchIn(it) }
+        val candidates = if (nonEtaParts.isNotEmpty()) nonEtaParts else parts
 
-        val m = distRe.find(all)
-        if (m == null) {
+        var distPart: String? = null
+        var m: MatchResult? = null
+        for (p in candidates) {
+            val found = distRe.find(p)
+            if (found != null) {
+                distPart = p
+                m = found
+                break
+            }
+        }
+
+        if (m == null || distPart == null) {
             addLog("Không thấy khoảng cách | raw=${parts.joinToString(" | ").take(120)}")
             return
         }
@@ -117,9 +127,20 @@ class MapsNavListener : NotificationListenerService() {
         val unit = m.groupValues[2].lowercase(Locale.ROOT)
         val meters = if (unit == "km") (num * 1000).toInt() else num.toInt()
 
-        val instruction = all.replaceFirst(m.value, "").replace(Regex("\\s+"), " ").trim()
-        val key = instruction.lowercase(Locale.ROOT)
+        var instruction = distPart.replaceFirst(m.value, "")
+            .replace(edgeSepRe, "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
 
+        if (instruction.isEmpty()) {
+            instruction = candidates.filter { it != distPart }
+                .joinToString(" ")
+                .replace(edgeSepRe, "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        val key = instruction.lowercase(Locale.ROOT)
         if (key != lastKey) {
             lastKey = key
             lastBucket = Int.MAX_VALUE
@@ -133,7 +154,7 @@ class MapsNavListener : NotificationListenerService() {
         if (bucket >= lastBucket) return
         lastBucket = bucket
 
-        val title = "${arrow(instruction)} ${meters}m"
+        val title = "${directionLabel(instruction)} ${meters}m"
         val body = shorten(instruction)
         addLog("GỬI: $title - $body")
         sendAlert(this, title, body)
@@ -158,7 +179,6 @@ class MapsNavListener : NotificationListenerService() {
             raw.add(line.toString())
         }
 
-        // Đọc text từ RemoteViews tùy biến của Google Maps
         @Suppress("DEPRECATION")
         val remoteViews = listOfNotNull(n.bigContentView, n.contentView)
         for (rv in remoteViews) {
@@ -187,22 +207,27 @@ class MapsNavListener : NotificationListenerService() {
         }
     }
 
-    private fun arrow(s: String): String {
+    private fun directionLabel(s: String): String {
         val t = s.lowercase(Locale.ROOT)
         return when {
-            "quay đầu" in t || "u-turn" in t -> "↩"
-            "vòng xuyến" in t || "vòng xoay" in t || "roundabout" in t -> "⟳"
-            "phải" in t || "right" in t -> "→"
-            "trái" in t || "left" in t -> "←"
-            else -> "↑"
+            "quay đầu" in t || "u-turn" in t -> "Quay đầu"
+            "vòng xuyến" in t || "vòng xoay" in t || "roundabout" in t -> "Vòng xuyến"
+            "đến nơi" in t || "destination" in t -> "Đến nơi"
+            ("chếch" in t || "slight" in t || "keep" in t) && ("phải" in t || "right" in t) -> "Chếch phải"
+            ("chếch" in t || "slight" in t || "keep" in t) && ("trái" in t || "left" in t) -> "Chếch trái"
+            "phải" in t || "right" in t -> "Rẽ phải"
+            "trái" in t || "left" in t -> "Rẽ trái"
+            else -> "Đi thẳng"
         }
     }
 
     private fun shorten(s: String): String {
-        var r = s.replace(Regex("(?i)(rẽ|quẹo|đi|chếch|hơi|turn|slight|keep|head|onto|toward|vào|sang|về)\\s*"), " ")
-            .replace(Regex("(?i)\\b(phải|trái|thẳng|right|left|straight)\\b"), " ")
-            .replace(Regex("(?i)\\b(đường|phố|street|st\\.?|road)\\b"), " ")
-            .replace(Regex("\\s+"), " ").trim()
+        var r = s.replace(Regex("(?i)(?<!\\p{L})(rẽ|quẹo|đi|chếch|hơi|turn|slight|keep|head|onto|towards?|vào|sang|về)(?!\\p{L})"), " ")
+            .replace(Regex("(?i)(?<!\\p{L})(phải|trái|thẳng|right|left|straight)(?!\\p{L})"), " ")
+            .replace(Regex("(?i)(?<!\\p{L})(đường|phố|street|st\\.?|road)(?!\\p{L})"), " ")
+            .replace(Regex("[·•|]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
         if (r.length > 16) {
             val w = r.split(" ")
             r = if (w.size > 2) w.takeLast(2).joinToString(" ") else r
