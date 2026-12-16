@@ -71,7 +71,7 @@ class MapsNavListener : NotificationListenerService() {
 
     private var lastKey = ""
     private var lastBucket = Int.MAX_VALUE
-
+    private var lastSentTime = 0L
     override fun onCreate() {
         super.onCreate()
         ensureChannel(this)
@@ -144,6 +144,7 @@ class MapsNavListener : NotificationListenerService() {
         if (key != lastKey) {
             lastKey = key
             lastBucket = Int.MAX_VALUE
+            lastSentTime = 0L
         }
 
         val bucket = buckets.firstOrNull { meters <= it }
@@ -152,7 +153,13 @@ class MapsNavListener : NotificationListenerService() {
             return
         }
         if (bucket >= lastBucket) return
+
+        // Nếu vừa báo cho cùng khúc rẽ này chưa tới 10 giây (trừ mốc sát ngã rẽ 50m khi đi nhanh)
+        val now = System.currentTimeMillis()
+        if (now - lastSentTime < 10_000L && meters > 60) return
+
         lastBucket = bucket
+        lastSentTime = now
 
         val title = "${directionLabel(instruction)} ${meters}m"
         val body = shorten(instruction)
