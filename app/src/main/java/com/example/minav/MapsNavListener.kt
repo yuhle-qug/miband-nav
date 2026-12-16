@@ -222,7 +222,7 @@ class MapsNavListener : NotificationListenerService() {
     }
 
     private fun shorten(s: String): String {
-        var r = s.replace(Regex("(?i)(?<!\\p{L})(rẽ|quẹo|đi|chếch|hơi|turn|slight|keep|head|onto|towards?|vào|sang|về)(?!\\p{L})"), " ")
+        var r = s.replace(Regex("(?i)(?<!\\p{L})(rẽ|quẹo|đi|chếch|hơi|turn|slight|keep|head|onto|towards?|past|vào|sang|về|qua)(?!\\p{L})"), " ")
             .replace(Regex("(?i)(?<!\\p{L})(phải|trái|thẳng|right|left|straight)(?!\\p{L})"), " ")
             .replace(Regex("(?i)(?<!\\p{L})(đường|phố|street|st\\.?|road)(?!\\p{L})"), " ")
             .replace(Regex("[·•|]+"), " ")
@@ -232,6 +232,6 @@ class MapsNavListener : NotificationListenerService() {
             val w = r.split(" ")
             r = if (w.size > 2) w.takeLast(2).joinToString(" ") else r
         }
-        return if (r.length > 16) r.take(15) + "…" else r.ifEmpty { s.take(16) }
+        return if (r.length > 16) r.take(15) + "…" else r
     }
 }
