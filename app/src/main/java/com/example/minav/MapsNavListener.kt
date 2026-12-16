@@ -63,6 +63,10 @@ class MapsNavListener : NotificationListenerService() {
     private val buckets = listOf(50, 200, 500) // mốc gửi thông báo (mét)
 
     private val distRe = Regex("""(\d+(?:[.,]\d+)?)\s*(km|mét|m)(?!\p{L})""", RegexOption.IGNORE_CASE)
+    private val arriveRe = Regex(
+        """^\s*(arriving|arrived|you have arrived|đang đến|đã đến(?:\s+nơi)?|đến nơi)(?!\p{L})""",
+        RegexOption.IGNORE_CASE
+    )
     private val etaLineRe = Regex(
         """^\s*(arrive|đến)(?!\p{L})|\d+\s*(phút|giờ|min|mins|hr|hrs)(?!\p{L})""",
         RegexOption.IGNORE_CASE
@@ -72,6 +76,8 @@ class MapsNavListener : NotificationListenerService() {
     private var lastKey = ""
     private var lastBucket = Int.MAX_VALUE
     private var lastSentTime = 0L
+    private var announcedArrival = false
+
     override fun onCreate() {
         super.onCreate()
         ensureChannel(this)
@@ -93,6 +99,8 @@ class MapsNavListener : NotificationListenerService() {
         if (sbn.packageName == mapsPkg && sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0) {
             lastKey = ""
             lastBucket = Int.MAX_VALUE
+            lastSentTime = 0L
+            announcedArrival = false
             addLog("Maps notif removed -> reset")
         }
     }
@@ -101,6 +109,25 @@ class MapsNavListener : NotificationListenerService() {
         val parts = extractAllTexts(sbn.notification)
         if (parts.isEmpty()) {
             addLog("Maps notif trống (0 text)")
+            return
+        }
+
+        // Báo khi đã/đang tới đích (Maps bỏ số mét)
+        val arrivePart = parts.firstOrNull { arriveRe.containsMatchIn(it) }
+        if (arrivePart != null) {
+            if (!announcedArrival) {
+                announcedArrival = true
+                val place = parts
+                    .filter { it != arrivePart && !etaLineRe.containsMatchIn(it) }
+                    .joinToString(" ")
+                    .replace(Regex("(?i)^\\s*(at|tại)\\s+"), "")
+                    .replace(edgeSepRe, "")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                val body = shortenPlace(place)
+                addLog("GỬI: Đã đến nơi" + if (body.isNotEmpty()) " - $body" else "")
+                sendAlert(this, "Đã đến nơi", body)
+            }
             return
         }
 
@@ -122,6 +149,8 @@ class MapsNavListener : NotificationListenerService() {
             addLog("Không thấy khoảng cách | raw=${parts.joinToString(" | ").take(120)}")
             return
         }
+
+        announcedArrival = false
 
         val num = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return
         val unit = m.groupValues[2].lowercase(Locale.ROOT)
@@ -154,9 +183,9 @@ class MapsNavListener : NotificationListenerService() {
         }
         if (bucket >= lastBucket) return
 
-        // Nếu vừa báo cho cùng khúc rẽ này chưa tới 10 giây (trừ mốc sát ngã rẽ 50m khi đi nhanh)
+        // Chống rung 2 lần liên tiếp trong vòng 10 giây cho cùng một khúc rẽ
         val now = System.currentTimeMillis()
-        if (now - lastSentTime < 10_000L && meters > 60) return
+        if (now - lastSentTime < 10_000L) return
 
         lastBucket = bucket
         lastSentTime = now
@@ -222,14 +251,14 @@ class MapsNavListener : NotificationListenerService() {
     private fun directionLabel(s: String): String {
         val t = s.lowercase(Locale.ROOT)
         return when {
-            "quay đầu" in t || "u-turn" in t -> "Quay đầu"
-            "vòng xuyến" in t || "vòng xoay" in t || "roundabout" in t -> "Vòng xuyến"
-            "đến nơi" in t || "destination" in t -> "Đến nơi"
-            ("chếch" in t || "slight" in t || "keep" in t) && ("phải" in t || "right" in t) -> "Chếch phải"
-            ("chếch" in t || "slight" in t || "keep" in t) && ("trái" in t || "left" in t) -> "Chếch trái"
-            "phải" in t || "right" in t -> "Rẽ phải"
-            "trái" in t || "left" in t -> "Rẽ trái"
-            else -> "Đi thẳng"
+            "quay đầu" in t || "u-turn" in t -> "quay đầu"
+            "vòng xuyến" in t || "vòng xoay" in t || "roundabout" in t -> "vào vòng xuyến"
+            "đến nơi" in t || "destination" in t -> "đến nơi"
+            ("chếch" in t || "slight" in t || "keep" in t) && ("phải" in t || "right" in t) -> "chếch phải"
+            ("chếch" in t || "slight" in t || "keep" in t) && ("trái" in t || "left" in t) -> "chếch trái"
+            "phải" in t || "right" in t -> "rẽ phải"
+            "trái" in t || "left" in t -> "rẽ trái"
+            else -> "đi thẳng"
         }
     }
 
@@ -251,5 +280,14 @@ class MapsNavListener : NotificationListenerService() {
             r = r.take(15) + "…"
         }
         return if (hasPast && r.isNotEmpty()) "Qua $r" else r
+    }
+
+    private fun shortenPlace(s: String): String {
+        var r = s.replace(Regex("[·•|]+"), " ").replace(Regex("\\s+"), " ").trim()
+        if (r.length > 18) {
+            val w = r.split(" ")
+            r = if (w.size > 2) w.takeLast(2).joinToString(" ") else r
+        }
+        return if (r.length > 18) r.take(17) + "…" else r
     }
 }
