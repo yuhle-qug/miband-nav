@@ -48,7 +48,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(Button(this).apply {
             text = "3) Test gửi thông báo ngay"
             setOnClickListener {
-                MapsNavListener.sendAlert(this@MainActivity, "→ 200m", "Nguyễn Trãi")
+                MapsNavListener.sendAlert(this@MainActivity, "Rẽ phải 200m", "Nguyễn Trãi")
                 refreshUi()
             }
         })
