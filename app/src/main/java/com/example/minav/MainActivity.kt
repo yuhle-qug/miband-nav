@@ -2,11 +2,13 @@ package com.example.minav
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -48,7 +50,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(Button(this).apply {
             text = "3) Test gửi thông báo ngay"
             setOnClickListener {
-                MapsNavListener.sendAlert(this@MainActivity, "Rẽ phải 200m", "Nguyễn Trãi")
+                MapsNavListener.sendAlert(this@MainActivity, "50m nữa rẽ phải", "Đ. Lĩnh Nam")
                 refreshUi()
             }
         })
@@ -58,7 +60,10 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { refreshUi() }
         })
 
-        logView = TextView(this).apply { textSize = 12f }
+        logView = TextView(this).apply {
+            textSize = 12f
+            setTextIsSelectable(true)
+        }
         root.addView(ScrollView(this).apply { addView(logView) })
 
         setContentView(root)
@@ -72,6 +77,13 @@ class MainActivity : AppCompatActivity() {
     private fun refreshUi() {
         val listeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: ""
         val hasListener = listeners.contains(packageName)
+        if (hasListener) {
+            try {
+                NotificationListenerService.requestRebind(ComponentName(this, MapsNavListener::class.java))
+            } catch (_: Throwable) {
+            }
+        }
+
         val nm = getSystemService(NotificationManager::class.java)
         val hasPost = nm.areNotificationsEnabled() && (
             Build.VERSION.SDK_INT < 33 ||
