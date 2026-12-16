@@ -161,9 +161,14 @@ class MapsNavListener : NotificationListenerService() {
         lastBucket = bucket
         lastSentTime = now
 
-        val title = "${directionLabel(instruction)} ${meters}m"
+        val dir = directionLabel(instruction)
+        val title = if (dir == "đi thẳng") {
+            "Đi thẳng tiếp ${meters}m"
+        } else {
+            "${meters}m nữa $dir"
+        }
         val body = shorten(instruction)
-        addLog("GỬI: $title - $body")
+        addLog("GỬI: $title" + if (body.isNotEmpty()) " - $body" else "")
         sendAlert(this, title, body)
     }
 
@@ -229,16 +234,22 @@ class MapsNavListener : NotificationListenerService() {
     }
 
     private fun shorten(s: String): String {
-        var r = s.replace(Regex("(?i)(?<!\\p{L})(rẽ|quẹo|đi|chếch|hơi|turn|slight|keep|head|onto|towards?|past|vào|sang|về|qua)(?!\\p{L})"), " ")
+        val hasPast = Regex("(?i)(?<!\\p{L})(past|qua)(?!\\p{L})").containsMatchIn(s)
+
+        var r = s.replace(Regex("(?i)(?<!\\p{L})(rẽ|quẹo|đi|chếch|hơi|turn|slight|keep|head|onto|towards?|past|continue|vào|sang|về|qua)(?!\\p{L})"), " ")
             .replace(Regex("(?i)(?<!\\p{L})(phải|trái|thẳng|right|left|straight)(?!\\p{L})"), " ")
             .replace(Regex("(?i)(?<!\\p{L})(đường|phố|street|st\\.?|road)(?!\\p{L})"), " ")
             .replace(Regex("[·•|]+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+
         if (r.length > 16) {
             val w = r.split(" ")
             r = if (w.size > 2) w.takeLast(2).joinToString(" ") else r
         }
-        return if (r.length > 16) r.take(15) + "…" else r
+        if (r.length > 16) {
+            r = r.take(15) + "…"
+        }
+        return if (hasPast && r.isNotEmpty()) "Qua $r" else r
     }
 }
