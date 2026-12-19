@@ -20,10 +20,22 @@ jobs:
           packages: platform-tools platforms;android-34 build-tools;34.0.0
 
       - name: Cache debug keystore
+        id: cache-keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
+          path: ci-debug.keystore
+          key: android-debug-keystore-v2
+
+      - name: Create debug keystore if missing
+        if: steps.cache-keystore.outputs.cache-hit != 'true'
+        run: |
+          if [ ! -f ci-debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ci-debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - uses: gradle/actions/setup-gradle@v4
         with:
