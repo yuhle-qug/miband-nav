@@ -19,20 +19,57 @@ class MapsNavListener : NotificationListenerService() {
 
     companion object {
         const val CHANNEL_ID = "minav_channel"
+        private const val PREFS = "minav_logs"
+        private const val KEY_LOGS = "lines"
         private const val MAX_LOGS = 40
+
         private val logs = ArrayDeque<String>()
+        private var loaded = false
         private var nextNotifId = 1001
 
-        @Synchronized
-        fun addLog(msg: String) {
-            val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-            if (logs.size >= MAX_LOGS) logs.removeFirst()
-            logs.addLast("[$time] $msg")
+        @Volatile var isConnected = false
+        @Volatile var totalPosted = 0
+        @Volatile var mapsPosted = 0
+
+        private fun ensureLoadedLocked(context: Context) {
+            if (loaded) return
+            loaded = true
+            val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_LOGS, "") ?: ""
+            if (saved.isNotEmpty()) {
+                saved.split("\n").filter { it.isNotBlank() }.takeLast(MAX_LOGS).forEach {
+                    logs.addLast(it)
+                }
+            }
         }
 
         @Synchronized
-        fun getLogsText(): String =
-            if (logs.isEmpty()) "(Chưa có log nào từ Maps)" else logs.reversed().joinToString("\n")
+        fun addLog(context: Context, msg: String) {
+            ensureLoadedLocked(context)
+            val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            while (logs.size >= MAX_LOGS) logs.removeFirst()
+            logs.addLast("[$time] $msg")
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LOGS, logs.joinToString("\n"))
+                .apply()
+        }
+
+        @Synchronized
+        fun getLogsText(context: Context): String {
+            ensureLoadedLocked(context)
+            return if (logs.isEmpty()) "(Chưa có log nào)" else logs.reversed().joinToString("\n")
+        }
+
+        @Synchronized
+        fun clearLogs(context: Context) {
+            logs.clear()
+            loaded = true
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_LOGS)
+                .apply()
+        }
 
         fun ensureChannel(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)
@@ -81,17 +118,35 @@ class MapsNavListener : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel(this)
-        addLog("Service onCreate")
+        addLog(this, "Service onCreate")
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        addLog("Listener CONNECTED")
+        isConnected = true
+        addLog(this, "Listener CONNECTED")
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        isConnected = false
+        addLog(this, "Listener DISCONNECTED")
+    }
+
+    override fun onDestroy() {
+        isConnected = false
+        addLog(this, "Service onDestroy")
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        totalPosted++
         if (sbn.packageName != mapsPkg) return
-        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        mapsPosted++
+        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) {
+            addLog(this, "Bỏ qua Maps GROUP_SUMMARY")
+            return
+        }
         handle(sbn)
     }
 
@@ -101,14 +156,14 @@ class MapsNavListener : NotificationListenerService() {
             lastBucket = Int.MAX_VALUE
             lastSentTime = 0L
             announcedArrival = false
-            addLog("Maps notif removed -> reset")
+            addLog(this, "Maps notif removed -> reset")
         }
     }
 
     private fun handle(sbn: StatusBarNotification) {
         val parts = extractAllTexts(sbn.notification)
         if (parts.isEmpty()) {
-            addLog("Maps notif trống (0 text)")
+            addLog(this, "Maps notif trống (0 text)")
             return
         }
 
@@ -125,7 +180,7 @@ class MapsNavListener : NotificationListenerService() {
                     .replace(Regex("\\s+"), " ")
                     .trim()
                 val body = shortenPlace(place)
-                addLog("GỬI: Đã đến nơi" + if (body.isNotEmpty()) " - $body" else "")
+                addLog(this, "GỬI: Đã đến nơi" + if (body.isNotEmpty()) " - $body" else "")
                 sendAlert(this, "Đã đến nơi", body)
             }
             return
@@ -146,7 +201,7 @@ class MapsNavListener : NotificationListenerService() {
         }
 
         if (m == null || distPart == null) {
-            addLog("Không thấy khoảng cách | raw=${parts.joinToString(" | ").take(120)}")
+            addLog(this, "Không thấy khoảng cách | raw=${parts.joinToString(" | ").take(120)}")
             return
         }
 
@@ -178,7 +233,7 @@ class MapsNavListener : NotificationListenerService() {
 
         val bucket = buckets.firstOrNull { meters <= it }
         if (bucket == null) {
-            addLog("Bỏ qua (>500m): ${meters}m | $instruction")
+            addLog(this, "Bỏ qua (>500m): ${meters}m | $instruction")
             return
         }
         if (bucket >= lastBucket) return
@@ -197,7 +252,7 @@ class MapsNavListener : NotificationListenerService() {
             "${meters}m nữa $dir"
         }
         val body = shorten(instruction)
-        addLog("GỬI: $title" + if (body.isNotEmpty()) " - $body" else "")
+        addLog(this, "GỬI: $title" + if (body.isNotEmpty()) " - $body" else "")
         sendAlert(this, title, body)
     }
 
@@ -228,7 +283,7 @@ class MapsNavListener : NotificationListenerService() {
                 val inflated = rv.apply(this, root)
                 collectTextViews(inflated, raw)
             } catch (t: Throwable) {
-                addLog("Lỗi đọc RemoteViews: ${t.javaClass.simpleName}")
+                addLog(this, "Lỗi đọc RemoteViews: ${t.javaClass.simpleName}")
             }
         }
 
